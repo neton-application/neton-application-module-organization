@@ -1,6 +1,5 @@
 package controller.app.organization
 
-import enums.OrgMemberSource
 import enums.OrgRole
 import kotlinx.serialization.Serializable
 import logic.OrganizationLogic
@@ -12,10 +11,10 @@ import neton.core.annotations.Put
 import neton.core.annotations.Delete
 import neton.core.annotations.PathVariable
 import neton.core.annotations.Body
-import neton.core.http.NotFoundException
+import neton.core.http.HttpException
+import neton.core.http.NetonErrorCode
 import neton.core.interfaces.Identity
 import port.OrganizationDirectory
-import port.OrganizationExtensions
 
 @Serializable
 data class CreateOrgReq(
@@ -55,9 +54,7 @@ data class JoinOrgReq(
 @Controller("/org")
 class OrganizationSelfController(
     private val organizationLogic: OrganizationLogic,
-    private val memberLogic: logic.OrganizationMemberLogic,
     private val directory: OrganizationDirectory,
-    private val extensions: OrganizationExtensions? = null,
 ) {
     /** 我创建 / 加入的组织列表（含我在其中的角色）。 */
     @Get("/list")
@@ -71,19 +68,13 @@ class OrganizationSelfController(
         return organizationLogic.get(id)
     }
 
-    /** 创建组织：当前账号即主账号，自动登记为 OWNER 成员；随后尽力而为触发创建钩子。 */
+    /**
+     * 创建组织已收归管理后台（SPEC organization-integration §7.1：组织由后台 provisioning，
+     * 负责人账号后台初始化）。C 端自服务创建下线，保留路由只为给老客户端明确报错。
+     */
     @Post("/create")
     suspend fun create(identity: Identity, @Body req: CreateOrgReq): Organization {
-        val ownerAccountId = identity.id.toLong()
-        val org = organizationLogic.create(
-            name = req.name,
-            ownerAccountId = ownerAccountId,
-            logo = req.logo,
-            code = req.code,
-            remark = req.remark,
-        )
-        extensions?.creationHooks()?.forEach { runCatching { it.afterCreated(org, ownerAccountId) } }
-        return org
+        throw HttpException(NetonErrorCode.PERMISSION_DENIED, "组织由管理后台创建，请联系平台管理员")
     }
 
     /** 修改组织资料（至少 ADMIN）。 */
@@ -107,15 +98,10 @@ class OrganizationSelfController(
         return organizationLogic.resetInviteCode(id)
     }
 
-    /** 凭邀请码把当前账号加入组织（幂等；已在则按需保持）。 */
+    /** 邀请码加入已下线（§7.1：成员只能由组织负责人/管理员添加）。 */
     @Post("/join")
     suspend fun join(identity: Identity, @Body req: JoinOrgReq): Organization {
-        val org = organizationLogic.getByInviteCode(req.inviteCode)
-            ?: throw NotFoundException("邀请码无效")
-        val accountId = identity.id.toLong()
-        memberLogic.add(org.id, accountId, OrgRole.MEMBER.code, OrgMemberSource.JOINED_BY_CODE.code)
-        extensions?.memberChangedHooks()?.forEach { runCatching { it.afterMembersChanged(org.id, listOf(accountId)) } }
-        return org
+        throw HttpException(NetonErrorCode.PERMISSION_DENIED, "成员由组织负责人添加，邀请码加入已停用")
     }
 
     /** 删除组织（仅 OWNER）：级联软删成员；业务归属由消费方自理。 */

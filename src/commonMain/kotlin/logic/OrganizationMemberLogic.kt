@@ -61,6 +61,9 @@ class OrganizationMemberLogic(
     ): OrganizationMember {
         requireRoleCode(role)
         if (role == OrgRole.OWNER.code) throw BadRequestException("OWNER 角色不能通过成员接口直接授予")
+        // 幽灵成员修复（SPEC organization-integration §7.2）：纳入前必须确认账号真实存在，
+        // 否则会产生指向不存在 account 的成员行，成员投影时被静默跳过、列表里"少人"。
+        if (AccountTable.get(accountId) == null) throw BadRequestException("账号不存在：$accountId")
         val existing = findActive(orgId, accountId)
         return if (existing == null) {
             OrganizationMemberTable.insert(
