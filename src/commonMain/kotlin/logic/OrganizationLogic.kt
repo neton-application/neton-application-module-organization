@@ -45,8 +45,31 @@ class OrganizationLogic(
     }
 
     /**
+     * 组织标识（code）规则：它是 §7.2 子账号 username 的前缀真源，故与 account username 同口径。
+     * 小写字母开头、仅小写字母/数字/下划线、2–20 位；命中保留字拒绝。
+     */
+    private val codeRegex = Regex("^[a-z][a-z0-9_]{1,19}$")
+    private val codeReserved = setOf(
+        "admin", "administrator", "system", "root", "owner", "app", "api",
+        "console", "www", "web", "org", "organization", "device", "devices",
+        "pulse", "account", "accounts", "user", "users", "public", "static",
+        "assets", "cdn", "test", "demo", "null", "undefined", "none",
+    )
+
+    /** 归一 + 校验组织标识（必填）。SPEC organization-integration §7.1。 */
+    private fun normalizeCode(raw: String): String {
+        val code = raw.trim().lowercase()
+        if (code.isEmpty()) throw BadRequestException("组织标识不能为空")
+        if (!codeRegex.matches(code)) {
+            throw BadRequestException("组织标识格式：2-20 位，小写字母开头，仅小写字母/数字/下划线")
+        }
+        if (code in codeReserved) throw BadRequestException("保留组织标识：$code")
+        return code
+    }
+
+    /**
      * 创建组织：建 [Organization] + 把 [ownerAccountId] 登记为 OWNER 成员。
-     * [code] 为空表示不设组织编码；非空则要求全局唯一（未软删）。
+     * [code]（组织标识）为必填且全局唯一（未软删）——它是子账号 username 的前缀真源（§7.2）。
      */
     suspend fun create(
         name: String,
@@ -56,15 +79,16 @@ class OrganizationLogic(
         remark: String = "",
     ): Organization {
         if (name.isBlank()) throw BadRequestException("组织名称不能为空")
-        if (code.isNotBlank() && OrganizationTable.existsWhere { Organization::code eq code }) {
-            throw BadRequestException("组织编码已存在：$code")
+        val normalizedCode = normalizeCode(code)
+        if (OrganizationTable.existsWhere { Organization::code eq normalizedCode }) {
+            throw BadRequestException("组织标识已存在：$normalizedCode")
         }
         val now = nowEpoch()
         val org = OrganizationTable.insert(
             Organization(
                 name = name.trim(),
                 logo = logo,
-                code = code.trim(),
+                code = normalizedCode,
                 inviteCode = newInviteCode(),
                 ownerAccountId = ownerAccountId,
                 status = OrgStatus.ACTIVE.code,
@@ -109,7 +133,7 @@ class OrganizationLogic(
     suspend fun listAll(): List<Organization> =
         OrganizationTable.query { orderBy(Organization::id.desc()) }.list()
 
-    /** 更新组织资料（名称/头像/编码/简介）；不改状态与主账号。 */
+    /** 更新组织资料（名称/头像/标识/简介）；不改状态与主账号。code 非 null 时走必填校验。 */
     suspend fun update(
         id: Long,
         name: String? = null,
@@ -118,12 +142,15 @@ class OrganizationLogic(
         remark: String? = null,
     ): Organization {
         val existing = get(id)
-        val nextCode = code?.trim() ?: existing.code
-        if (nextCode.isNotBlank() && nextCode != existing.code &&
-            OrganizationTable.existsWhere { Organization::code eq nextCode }
-        ) {
-            throw BadRequestException("组织编码已存在：$nextCode")
-        }
+        val nextCode = if (code != null) {
+            val normalized = normalizeCode(code)
+            if (normalized != existing.code &&
+                OrganizationTable.existsWhere { Organization::code eq normalized }
+            ) {
+                throw BadRequestException("组织标识已存在：$normalized")
+            }
+            normalized
+        } else existing.code
         val updated = existing.copy(
             name = name?.trim()?.takeIf { it.isNotEmpty() } ?: existing.name,
             logo = logo ?: existing.logo,

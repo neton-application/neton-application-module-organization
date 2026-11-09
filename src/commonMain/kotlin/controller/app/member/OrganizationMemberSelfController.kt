@@ -38,11 +38,11 @@ data class RemoveMemberReq(
 /**
  * 负责人为本组织创建子账号（SPEC organization-integration §7.2）：新造 account + 纳入成员。
  * 账号由 organization 侧直接落库（同 §7.1 provisioning 机制），不经过 account 模块的注册流。
+ * **username 不由调用方提供**——服务端按「组织标识 + 递增数字」自动生成（§7.2）。
  */
 @Serializable
 data class CreateMemberAccountReq(
     val orgId: Long,
-    val username: String,
     val password: String,
     val nickname: String = "",
     val role: Int = OrgRole.MEMBER.code,
@@ -71,28 +71,35 @@ class OrganizationMemberSelfController(
     private val provision: OrgAccountProvisionLogic,
     private val extensions: port.OrganizationExtensions? = null,
 ) {
-    /** 成员列表（含账号昵称/头像投影），仅成员可见。 */
+    /**
+     * 成员列表（含账号昵称/头像投影）。SPEC organization-integration §7.2：
+     * ADMIN/OWNER 看全量；MEMBER 只看自己这一行（成员不得窥探同组织其他成员）。
+     */
     @Get("/list")
     suspend fun list(identity: Identity, orgId: Long): List<OrganizationMemberLogic.OrgMemberView> {
-        directory.requireRole(orgId, identity.id.toLong(), OrgRole.MEMBER)
-        return memberLogic.listMembersWithProfile(orgId)
+        val me = identity.id.toLong()
+        directory.requireRole(orgId, me, OrgRole.MEMBER)
+        val all = memberLogic.listMembersWithProfile(orgId)
+        return if (memberLogic.hasRole(orgId, me, OrgRole.ADMIN)) all else all.filter { it.accountId == me }
     }
 
     /**
      * 为本组织创建子账号并纳入成员（至少 ADMIN）。SPEC organization-integration §7.2：
-     * 负责人给组织加人时新造 account，成员只能登录 console、看不到成员管理。不能授 OWNER。
+     * 负责人只填昵称+密码，username 由服务端按组织标识自动生成；成员只能登录 console、
+     * 看不到成员管理。不能授 OWNER。
      */
     @Post("/create")
     suspend fun createMemberAccount(identity: Identity, @Body req: CreateMemberAccountReq): MemberAccountCreated {
         directory.requireRole(req.orgId, identity.id.toLong(), OrgRole.ADMIN)
         if (req.role == OrgRole.OWNER.code) throw BadRequestException("OWNER 角色不能通过成员接口授予")
-        val account = provision.provision(req.username, req.password, req.nickname)
+        val username = provision.nextMemberUsername(req.orgId)
+        val account = provision.provision(username, req.password, req.nickname)
         val member = memberLogic.add(req.orgId, account.id, req.role, OrgMemberSource.ADMIN_INVITED.code)
         extensions?.memberChangedHooks()?.forEach { runCatching { it.afterMembersChanged(req.orgId, listOf(account.id)) } }
         return MemberAccountCreated(
             orgId = req.orgId,
             accountId = account.id,
-            username = account.username ?: req.username,
+            username = account.username ?: username,
             nickname = account.nickname,
             role = member.role,
         )

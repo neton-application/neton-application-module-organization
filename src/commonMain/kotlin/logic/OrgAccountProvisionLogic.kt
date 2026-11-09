@@ -2,6 +2,8 @@ package logic
 
 import kotlin.time.Clock
 import model.Account
+import model.Organization
+import model.OrganizationMember
 import neton.core.annotations.Logic
 import neton.core.http.BadRequestException
 import neton.database.api.DbContext
@@ -11,6 +13,8 @@ import neton.security.password.PasswordHasher
 import port.AccountIdentityAdapter
 import port.CreateMemberAccountCommand
 import table.AccountTable
+import table.OrganizationMemberTable
+import table.OrganizationTable
 
 /**
  * 组织侧账号初始化（SPEC organization-integration §7.1 / §7.2）：后台建组织初始化负责人、
@@ -72,4 +76,44 @@ class OrgAccountProvisionLogic(
     /** 选定已有账号作为负责人/成员；不存在即报错（防幽灵引用）。 */
     suspend fun requireAccount(accountId: Long): Account =
         AccountTable.get(accountId) ?: throw BadRequestException("账号不存在：$accountId")
+
+    /**
+     * 为组织子账号生成 username = 组织标识 + 递增数字（SPEC organization-integration §7.2）。
+     * 扫描该组织已有成员账号里 `code+数字` 的最大后缀 n，从 n+1 起找一个全局未占用且合规的号
+     * （组织标识全局唯一，故前缀不会跨组织撞车；仍做全局唯一检查防与自然注册号冲突）。
+     * 组织标识为空则拒绝——建组织时 code 必填（§7.1），正常不会发生。
+     */
+    suspend fun nextMemberUsername(orgId: Long): String {
+        val org: Organization = OrganizationTable.get(orgId) ?: throw BadRequestException("组织不存在：$orgId")
+        val prefix = org.code.trim().lowercase()
+        if (prefix.isEmpty()) throw BadRequestException("组织未设标识，无法创建子账号")
+        val memberAccountIds = OrganizationMemberTable.query {
+            where { OrganizationMember::orgId eq orgId }
+        }.list().map { it.accountId }
+        val takenInOrg = if (memberAccountIds.isEmpty()) emptyList()
+        else AccountTable.query { where { Account::id `in` memberAccountIds } }.list().mapNotNull { it.username }
+        var max = 0L
+        takenInOrg.forEach { u ->
+            if (u.startsWith(prefix)) {
+                val suffix = u.removePrefix(prefix)
+                if (suffix.isNotEmpty() && suffix.all { it.isDigit() }) {
+                    val n = suffix.toLongOrNull()
+                    if (n != null && n > max) max = n
+                }
+            }
+        }
+        var candidate = max + 1
+        var attempts = 0
+        while (attempts < 10000) {
+            val name = prefix + candidate
+            if (usernameRegex.matches(name) && name !in usernameReserved &&
+                AccountTable.oneWhere { Account::username eq name } == null
+            ) {
+                return name
+            }
+            candidate++
+            attempts++
+        }
+        throw BadRequestException("无法为组织 $prefix 生成可用子账号，请检查组织标识")
+    }
 }
