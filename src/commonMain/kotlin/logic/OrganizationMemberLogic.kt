@@ -25,7 +25,7 @@ import table.OrganizationMemberTable
 class OrganizationMemberLogic(
     private val log: Logger,
 ) {
-    /** 成员投影：成员行 + 账号昵称/头像。 */
+    /** 成员投影：成员行 + 账号登录名/昵称/头像。 */
     @Serializable
     data class OrgMemberView(
         val orgId: Long,
@@ -34,6 +34,8 @@ class OrganizationMemberLogic(
         val status: Int,
         val source: Int,
         val joinedAt: Long?,
+        /** 登录账号（account.username）；C 端组织成员列表「登录账号」列用。缺失回退空串。 */
+        val username: String,
         val nickname: String,
         val avatar: String?,
     )
@@ -156,6 +158,7 @@ class OrganizationMemberLogic(
                     status = m.status,
                     source = m.source,
                     joinedAt = m.joinedAt,
+                    username = a.username ?: "",
                     nickname = a.nickname,
                     avatar = a.avatar,
                 )
