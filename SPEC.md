@@ -87,7 +87,7 @@
 
 - **独立仓**（external module），`settings.gradle.kts` `includeBuild` neton + geolite4k + module-{system,infra,account}，可独立编译。
 - 聚合宿主（deviceadmin-backend / privchat-application）用 `include(":module-organization")` + `projectDir` 把本仓当源码子项目，并在 ksp `neton.modules` 追加 `organization`；**切勿**让本模块反向 `includeBuild` 宿主（成环）。
-- 迁移内嵌：`@Module(migrations = true)` + `sql/postgresql/V*.sql`（V001 建表、V002 后台菜单与按钮权限种子，授 super_admin）。
+- 迁移内嵌：`@Module(migrations = true)` + 宿主仓 `sql/postgresql/organization/V*.sql`（V001 建表、V002 后台菜单与按钮权限种子，授 super_admin）；脚本源文件由 host（deviceadmin-backend）集中管理，本仓不再有 sql/ 目录。
 
 ## 7. 平台侧配对
 

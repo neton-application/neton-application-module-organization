@@ -76,11 +76,13 @@ ksp {
     arg("neton.moduleId", "organization")
 }
 
-// 把 sql/postgresql/V*.sql 内嵌进二进制（无运行期文件 IO），生成 init.generated.OrganizationMigrationResources。
-// @Module(migrations = true) 的 KSP 校验依赖该类存在。路径相对本模块目录（复合构建里 rootProject 会变）。
+// 把迁移脚本内嵌进二进制（无运行期文件 IO），生成 init.generated.OrganizationMigrationResources。
+// @Module(migrations = true) 的 KSP 校验依赖该类存在。脚本统一放 host 仓
+// deviceadmin-backend/sql/postgresql/organization/（路径相对本模块目录，复合构建里 rootProject 会变）。
 extra["neton.migration.moduleId"] = "organization"
 extra["neton.migration.dialects"] = listOf("postgresql")
-extra["neton.migration.sqlSourceDir"] = file("sql")
+extra["neton.migration.sqlSourceDir"] = file("../deviceadmin-backend/sql")
+extra["neton.migration.moduleSubdir"] = "organization"
 apply(from = "../../Neton/neton/scripts/embed-migration-resources.gradle.kts")
 
 // Ensure Kotlin compilation sees KSP-generated commonMain sources.
